@@ -2,6 +2,7 @@ package main
 
 import (
 	"log"
+	"net/netip"
 	"os"
 	"strconv"
 	"time"
@@ -37,11 +38,20 @@ func main() {
 		}
 	}
 
+	var trustedProxies []netip.Prefix
+	if v := os.Getenv("TRUSTED_PROXIES"); v != "" {
+		var err error
+		if trustedProxies, err = app.ParseTrustedProxies(v); err != nil {
+			log.Fatalf("TRUSTED_PROXIES=%q: %v", v, err)
+		}
+	}
+
 	srv := app.New(app.Options{
-		StaticFS:   web.Static,
-		ConfigFile: configFile,
-		Locked:     locked,
-		SessionTTL: sessionTTL,
+		StaticFS:       web.Static,
+		ConfigFile:     configFile,
+		Locked:         locked,
+		SessionTTL:     sessionTTL,
+		TrustedProxies: trustedProxies,
 	})
 
 	addr := ":" + port

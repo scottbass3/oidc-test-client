@@ -19,6 +19,12 @@ services:
       # above, and give each browser its own session. Needs HTTPS in front.
       # LOCKED: "true"
       #
+      # The reverse proxies whose X-Forwarded-Proto, -Host and -Prefix headers
+      # name the public address of the client, as under a path of a host.
+      # Any address listed may set them: list the proxy, or a network that
+      # only holds it and the client, not a whole private range.
+      # TRUSTED_PROXIES: "172.30.0.2"
+      #
       # Path to a startup script run before the app starts.
       # The script is sourced (not executed), so env vars it sets propagate.
       # STARTUP_SCRIPT: /startup.sh

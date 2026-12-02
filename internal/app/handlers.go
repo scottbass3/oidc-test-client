@@ -1,11 +1,13 @@
 package app
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
 	"io/fs"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,6 +18,11 @@ func (s *Server) registerRoutes() {
 	staticFS, _ := fs.Sub(s.staticFS, "static")
 	fileServer := http.FileServer(http.FS(staticFS))
 	s.mux.Handle("/", fileServer)
+	if index, err := fs.ReadFile(staticFS, "index.html"); err == nil {
+		s.mux.HandleFunc("/{$}", func(w http.ResponseWriter, r *http.Request) {
+			s.serveIndex(w, r, index)
+		})
+	}
 
 	s.mux.HandleFunc("/api/config", s.handleConfig)
 	s.mux.HandleFunc("/api/discover", s.handleDiscover)
@@ -30,6 +37,33 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("/auth/start", s.handleAuthStart)
 	s.mux.HandleFunc("/auth/callback", s.handleAuthCallback)
 	s.mux.HandleFunc("/auth/logout", s.handleLogout)
+}
+
+// serveIndex serves the page. Under the path prefix of a proxy, its <base>
+// names the prefix, so that its relative URLs resolve under it even at the
+// address without the last "/". The page then depends on the request, and is
+// not to be cached.
+func (s *Server) serveIndex(w http.ResponseWriter, r *http.Request, index []byte) {
+	pub := s.publicURL(r)
+	if pub.prefix != "/" {
+		base := "<head>\n  <base href=\"" + html.EscapeString(pub.prefix) + "\">"
+		index = bytes.Replace(index, []byte("<head>"), []byte(base), 1)
+	}
+	s.checkCallback(r, pub)
+	w.Header().Set("Cache-Control", "no-store")
+	http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(index))
+}
+
+// checkCallback logs, once, a redirect URI that is not the callback at the
+// address a trusted proxy names: the proxy or OIDC_REDIRECT_URI is then
+// likely wrong, which the provider would only report as a redirect_uri error.
+func (s *Server) checkCallback(r *http.Request, pub publicURL) {
+	if !s.fromTrustedProxy(r) || s.warnedCallback.Load() {
+		return
+	}
+	if want, got := pub.callback(), s.config.Get().RedirectURI; got != "" && got != want && s.warnedCallback.CompareAndSwap(false, true) {
+		log.Printf("redirect URI %s is not the callback of this client behind its proxy, %s: check OIDC_REDIRECT_URI and the X-Forwarded- headers of the proxy", got, want)
+	}
 }
 
 func writeJSON(w http.ResponseWriter, status int, v interface{}) {
@@ -602,7 +636,7 @@ func (s *Server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if r.Method == http.MethodPost {
 		if err := r.ParseForm(); err != nil {
-			renderCallbackError(w, "invalid callback form: "+err.Error())
+			renderCallbackError(w, s.home(r), "invalid callback form: "+err.Error())
 			return
 		}
 		q = r.PostForm
@@ -610,7 +644,7 @@ func (s *Server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 
 	if errStr := q.Get("error"); errStr != "" {
 		desc := q.Get("error_description")
-		renderCallbackError(w, fmt.Sprintf("%s: %s", errStr, desc))
+		renderCallbackError(w, s.home(r), fmt.Sprintf("%s: %s", errStr, desc))
 		return
 	}
 
@@ -622,7 +656,7 @@ func (s *Server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 	sess := s.session(r)
 	flowState, ok := sess.takeState(state)
 	if !ok {
-		renderCallbackError(w, "invalid or expired state parameter")
+		renderCallbackError(w, s.home(r), "invalid or expired state parameter")
 		return
 	}
 
@@ -638,7 +672,10 @@ func (s *Server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 
 	result := exchangeCode(cfg.TokenURL, cfg.ClientID, cfg.ClientSecret, code, cfg.RedirectURI, flowState.CodeVerifier, extra)
 	id := sess.addHistory(result, callbackParams)
-	http.Redirect(w, r, "/?flow="+id, http.StatusFound)
+	// Written as home gives it, as http.Redirect would make a relative URL
+	// absolute from the path the client got, without the prefix of a proxy.
+	w.Header().Set("Location", s.home(r)+"?flow="+url.QueryEscape(id))
+	w.WriteHeader(http.StatusFound)
 }
 
 // --- Logout ---
@@ -654,7 +691,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(405)
 		return
 	}
-	if !sameOrigin(r) {
+	if !s.sameOrigin(r) {
 		http.Error(w, "cross-origin logout refused", http.StatusForbidden)
 		return
 	}
@@ -662,12 +699,12 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	cfg := s.configFor(sess)
 
 	if cfg.EndSessionURL == "" {
-		renderCallbackError(w, "end_session_url not configured")
+		renderCallbackError(w, s.home(r), "end_session_url not configured")
 		return
 	}
 	endSession, err := url.Parse(cfg.EndSessionURL)
 	if err != nil {
-		renderCallbackError(w, "invalid end_session_url: "+err.Error())
+		renderCallbackError(w, s.home(r), "invalid end_session_url: "+err.Error())
 		return
 	}
 	var state string
@@ -679,7 +716,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	}
 	idToken, err := sess.markLogout(r.FormValue("flow"), state, time.Now())
 	if err != nil {
-		renderCallbackError(w, err.Error())
+		renderCallbackError(w, s.home(r), err.Error())
 		return
 	}
 
@@ -695,9 +732,10 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 }
 
 // sameOrigin reports whether r comes from a page of this client. Browsers send
-// Sec-Fetch-Site, older ones only Origin; a request with neither is not a
+// Sec-Fetch-Site, older ones only Origin, compared with the host the browser
+// reached, which a trusted proxy names; a request with neither is not a
 // cross-site browser request.
-func sameOrigin(r *http.Request) bool {
+func (s *Server) sameOrigin(r *http.Request) bool {
 	switch r.Header.Get("Sec-Fetch-Site") {
 	case "same-origin", "none":
 		return true
@@ -710,7 +748,7 @@ func sameOrigin(r *http.Request) bool {
 		return true
 	}
 	u, err := url.Parse(origin)
-	return err == nil && u.Host == r.Host
+	return err == nil && u.Host == s.publicURL(r).host
 }
 
 // markLogout returns the id_token of the history entry id, or, id empty, of
@@ -818,20 +856,33 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, out)
 }
 
-func renderCallbackError(w http.ResponseWriter, msg string) {
+// renderCallbackError renders an error of a route under auth/, linking to the
+// page at home, as home returns it.
+func renderCallbackError(w http.ResponseWriter, home, msg string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(400)
+	home = html.EscapeString(home)
 	fmt.Fprintf(w, `<!DOCTYPE html>
 <html>
 <head><title>Auth Error</title>
-<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="%sstyle.css">
 </head>
 <body class="error-page">
 <h2>Authentication Error</h2>
 <div class="error-box">%s</div>
-<p><a href="/">← Back to OIDC Test Client</a></p>
+<p><a href="%s">← Back to OIDC Test Client</a></p>
 </body>
-</html>`, html.EscapeString(msg))
+</html>`, home, html.EscapeString(msg), home)
+}
+
+// home is the address of the page from a route under auth/: the prefix a
+// trusted proxy names, which holds wherever it publishes the route, or else
+// the page relative to the route.
+func (s *Server) home(r *http.Request) string {
+	if s.fromTrustedProxy(r) {
+		return s.publicURL(r).prefix
+	}
+	return "../"
 }
 
 
