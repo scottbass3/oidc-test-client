@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -133,7 +134,20 @@ func TestLockedRedirectURIRequired(t *testing.T) {
 	cfg := s.config.Get()
 	cfg.RedirectURI = ""
 	s.config.Set(cfg)
-	if rec := (&browser{t: t, s: s}).do(http.MethodGet, "http://rp.test/auth/start", ""); rec.Code != http.StatusBadRequest {
-		t.Errorf("status %d, want 400 without OIDC_REDIRECT_URI: %s", rec.Code, rec.Body)
+	// Full Flow, the Authorize tab's URL and the Token tab's exchange all refuse,
+	// and none keeps a session or a state.
+	for _, tc := range []struct{ method, target, body string }{
+		{http.MethodGet, "http://rp.test/auth/start", ""},
+		{http.MethodPost, "http://rp.test/api/authorize-url", `{"redirect_uri":"https://ignored.example/cb"}`},
+		{http.MethodPost, "http://rp.test/api/token/exchange", `{"code":"c","redirect_uri":"https://ignored.example/cb"}`},
+	} {
+		b := &browser{t: t, s: s}
+		rec := b.do(tc.method, tc.target, tc.body)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "redirect_uri not configured") {
+			t.Errorf("%s: status %d, want 400 'redirect_uri not configured': %s", tc.target, rec.Code, rec.Body)
+		}
+		if b.cookie != nil {
+			t.Errorf("%s: a refused request opened a session", tc.target)
+		}
 	}
 }

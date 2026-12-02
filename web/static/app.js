@@ -94,6 +94,11 @@ async function loadConfig() {
     applyConfigToForm(cfg);
     prefillFromConfig();
     renderFlowPreview();
+    // Locked, the redirect URI is the one set on the server, with no default.
+    if (cfg.locked) {
+      document.getElementById('flow-callback-url').textContent = cfg.redirect_uri || 'OIDC_REDIRECT_URI, not set';
+      document.getElementById('flow-callback-default').hidden = true;
+    }
   } catch (e) {
     showStatus('config-status', 'Failed to load config: ' + e.message, true);
   }
@@ -391,6 +396,10 @@ async function exchangeToken() {
       body: JSON.stringify(body),
     });
     const result = await res.json();
+    if (!res.ok) {
+      renderError('tok-result', result.error || 'HTTP ' + res.status);
+      return;
+    }
     renderResult('tok-result', result);
     storeTokensFromResult(result);
   } catch (e) {

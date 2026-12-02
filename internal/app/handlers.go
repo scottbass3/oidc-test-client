@@ -284,6 +284,10 @@ func (s *Server) handleAuthorizeURL(w http.ResponseWriter, r *http.Request) {
 	authURL := coalesce(req.AuthorizationURL, cfg.AuthorizationURL)
 	clientID := coalesce(req.ClientID, cfg.ClientID)
 	redirectURI := coalesce(req.RedirectURI, s.redirectURI(r, cfg))
+	if redirectURI == "" {
+		writeJSON(w, 400, map[string]string{"error": "redirect_uri not configured"})
+		return
+	}
 	responseType := coalesce(req.ResponseType, cfg.ResponseType, "code")
 	responseMode := coalesce(req.ResponseMode, cfg.ResponseMode)
 	extras := s.authorizeExtras(mergeParams(cfg.ExtraAuthorizeParams, req.ExtraParams))
@@ -423,6 +427,10 @@ func (s *Server) handleTokenExchange(w http.ResponseWriter, r *http.Request) {
 	clientID := coalesce(req.ClientID, cfg.ClientID)
 	clientSecret := coalesce(req.ClientSecret, cfg.ClientSecret)
 	redirectURI := coalesce(req.RedirectURI, s.redirectURI(r, cfg))
+	if redirectURI == "" {
+		writeJSON(w, 400, map[string]string{"error": "redirect_uri not configured"})
+		return
+	}
 
 	extra := s.tokenExtras(mergeParams(cfg.ExtraTokenParams, req.ExtraParams))
 
