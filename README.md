@@ -85,9 +85,9 @@ nginx:
 ```nginx
 location /auth/client/ {
     proxy_pass http://oidc-test-client:8080/;
-    proxy_set_header Host $host;
+    proxy_set_header Host $http_host;
     proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_set_header X-Forwarded-Host $host;
+    proxy_set_header X-Forwarded-Host $http_host;
     proxy_set_header X-Forwarded-Prefix /auth/client;
 }
 ```
@@ -139,7 +139,7 @@ For the Full Flow tab, set your redirect URI to:
 http://<host>:<port>/auth/callback
 ```
 
-Behind a proxy, that is the public address of the client followed by `auth/callback`. The Full Flow tab shows it, and the Config tab offers it while no redirect URI is set.
+Behind a proxy, that is the public address of the client followed by `auth/callback`. The Full Flow tab shows it, and so does the empty redirect URI field of the Config tab.
 
 The callback endpoint exchanges the authorization code for tokens and displays the result.
 

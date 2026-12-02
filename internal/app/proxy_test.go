@@ -36,11 +36,11 @@ var staticWithIndex = fstest.MapFS{
 }
 
 func TestParseTrustedProxies(t *testing.T) {
-	got, err := ParseTrustedProxies("10.0.0.1, 172.16.0.0/12 ::1,fd00::/8")
+	got, err := ParseTrustedProxies("10.0.0.1, 172.16.0.0/12 ::1,fd00::/8 ::ffff:192.168.0.0/112")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"10.0.0.1/32", "172.16.0.0/12", "::1/128", "fd00::/8"}
+	want := []string{"10.0.0.1/32", "172.16.0.0/12", "::1/128", "fd00::/8", "192.168.0.0/16"}
 	if len(got) != len(want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
@@ -49,7 +49,7 @@ func TestParseTrustedProxies(t *testing.T) {
 			t.Errorf("got %v, want %v", got, want)
 		}
 	}
-	for _, bad := range []string{"", " , ", "10.0.0.300", "10.0.0.0/33", "proxy"} {
+	for _, bad := range []string{"", " , ", "10.0.0.300", "10.0.0.0/33", "proxy", "::ffff:0.0.0.0/64"} {
 		if _, err := ParseTrustedProxies(bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
@@ -82,6 +82,16 @@ func TestPageBaseFromTrustedProxy(t *testing.T) {
 	for _, prefix := range []string{"/", "//evil.example/", "https://evil.example/", "/a/../b", "/./a", "/a b", `/a"><script>`, "/a?b", "/a%2Fb"} {
 		if body := page(proxyAddr, prefix); strings.Contains(body, "<base") {
 			t.Errorf("prefix %q: got a <base>: %s", prefix, body)
+		}
+	}
+	// A proxy that adds its value after the browser's: its own, the last, counts.
+	for name, h := range map[string]http.Header{
+		"two lines": {"X-Forwarded-Prefix": {"/uploads/u123", "/auth/client"}},
+		"one list":  {"X-Forwarded-Prefix": {"/uploads/u123, /auth/client"}},
+	} {
+		body := (&browser{t: t, s: s, remote: proxyAddr, header: h}).do(http.MethodGet, "/", "").Body.String()
+		if !strings.Contains(body, `<base href="/auth/client/">`) {
+			t.Errorf("%s: want the proxy's prefix, the last: %s", name, body)
 		}
 	}
 	if body := page(strangerAddr, "/auth/client"); strings.Contains(body, "<base") {
@@ -159,7 +169,9 @@ func TestRedirectURIMismatchIsLogged(t *testing.T) {
 		logged.Reset()
 		s := New(Options{StaticFS: staticWithIndex, ConfigFile: filepath.Join(t.TempDir(), "config.json"), TrustedProxies: proxyNet})
 		s.config.Set(Config{RedirectURI: redirect})
-		b := &browser{t: t, s: s, remote: proxyAddr, header: behindProxy()}
+		h := behindProxy()
+		h.Set("X-Forwarded-Proto", "HTTPS")
+		b := &browser{t: t, s: s, remote: proxyAddr, header: h}
 		b.do(http.MethodGet, "/", "")
 		b.do(http.MethodGet, "/", "")
 		if n := strings.Count(logged.String(), "is not the callback"); n != map[bool]int{true: 1, false: 0}[warn] {

@@ -20,6 +20,14 @@ func ParseTrustedProxies(v string) ([]netip.Prefix, error) {
 			if err != nil {
 				return nil, err
 			}
+			// Remote addresses are compared unmapped: an IPv4-mapped network
+			// is the IPv4 one.
+			if p.Addr().Is4In6() {
+				if p.Bits() < 96 {
+					return nil, fmt.Errorf("%s: an IPv4-mapped network needs at least 96 bits", f)
+				}
+				p = netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96)
+			}
 			out = append(out, p.Masked())
 			continue
 		}
@@ -63,13 +71,13 @@ func (s *Server) publicURL(r *http.Request) publicURL {
 	if !s.fromTrustedProxy(r) {
 		return u
 	}
-	if v := firstValue(r.Header.Get("X-Forwarded-Proto")); v == "http" || v == "https" {
+	if v := strings.ToLower(lastValue(r.Header, "X-Forwarded-Proto")); v == "http" || v == "https" {
 		u.proto = v
 	}
-	if v := firstValue(r.Header.Get("X-Forwarded-Host")); v != "" {
+	if v := lastValue(r.Header, "X-Forwarded-Host"); v != "" {
 		u.host = v
 	}
-	if v := firstValue(r.Header.Get("X-Forwarded-Prefix")); v != "" && prefixPattern.MatchString(v) {
+	if v := lastValue(r.Header, "X-Forwarded-Prefix"); v != "" && prefixPattern.MatchString(v) {
 		u.prefix = strings.TrimSuffix(v, "/") + "/"
 	}
 	return u
@@ -89,11 +97,16 @@ func (s *Server) fromTrustedProxy(r *http.Request) bool {
 	return false
 }
 
-// firstValue is the first of the comma-separated values of a header: the one
-// the proxy closest to the browser set.
-func firstValue(h string) string {
-	v, _, _ := strings.Cut(h, ",")
-	return strings.TrimSpace(v)
+// lastValue is the last of the values of a header, over its lines and their
+// commas: the one the trusted proxy wrote, as a proxy that adds its value
+// rather than replacing it puts it after those the browser sent.
+func lastValue(h http.Header, name string) string {
+	vs := h.Values(name)
+	if len(vs) == 0 {
+		return ""
+	}
+	last := vs[len(vs)-1]
+	return strings.TrimSpace(last[strings.LastIndex(last, ",")+1:])
 }
 
 // cookieName names the session cookie of the client served under prefix. Its

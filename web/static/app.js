@@ -126,8 +126,7 @@ function applyConfigToForm(cfg) {
   setVal('cfg-jwks-uri', cfg.jwks_uri);
   setVal('cfg-client-id', cfg.client_id);
   setVal('cfg-client-secret', cfg.client_secret);
-  // Not set yet: offered, to save, rather than left empty.
-  setVal('cfg-redirect-uri', cfg.redirect_uri || (cfg.locked ? '' : callbackURL()));
+  setVal('cfg-redirect-uri', cfg.redirect_uri);
   setVal('cfg-post-logout-redirect-uri', cfg.post_logout_redirect_uri);
   setVal('cfg-scopes', (cfg.scopes || []).join(' '));
   setSelectVal('cfg-response-type', cfg.response_type || 'code');
