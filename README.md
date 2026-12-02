@@ -47,7 +47,7 @@ Settings are saved to `config.json` in the working directory and persist across 
 | `OIDC_ISSUER_URL` | Provider issuer URL |
 | `OIDC_CLIENT_ID` | Client ID |
 | `OIDC_CLIENT_SECRET` | Client secret |
-| `OIDC_REDIRECT_URI` | Redirect URI |
+| `OIDC_REDIRECT_URI` | Redirect URI (default outside locked mode: the callback of the address the client is reached at, see [Auth Callback](#auth-callback)) |
 | `OIDC_AUTH_URL` | Authorization endpoint (overrides discovery) |
 | `OIDC_TOKEN_URL` | Token endpoint (overrides discovery) |
 | `OIDC_USERINFO_URL` | UserInfo endpoint (overrides discovery) |
@@ -107,7 +107,7 @@ handle_path /auth/client/* {
 
 Traefik: a `StripPrefix` middleware sets `X-Forwarded-Prefix` itself.
 
-Register the redirect URI at the provider and set `OIDC_REDIRECT_URI` to the public one, here `https://example.com/auth/client/auth/callback`. When it is not the callback of the address the proxy names, the client logs it once.
+Register the redirect URI at the provider, here `https://example.com/auth/client/auth/callback`. In locked mode, set `OIDC_REDIRECT_URI` to it; otherwise it is the default. When `OIDC_REDIRECT_URI` is not the callback of the address the proxy names, the client logs it once.
 
 ## Startup Script
 
@@ -143,6 +143,8 @@ http://<host>:<port>/auth/callback
 ```
 
 Behind a proxy, that is the public address of the client followed by `auth/callback`. The Full Flow tab shows it, and so does the empty redirect URI field of the Config tab.
+
+Outside locked mode, it is the redirect URI used when none is set: computed for each flow from the address the browser reached the client at, and never saved. A flow's code is exchanged with the redirect URI the flow started with. In locked mode, `OIDC_REDIRECT_URI` is required, as the configuration comes from the environment only.
 
 The callback endpoint exchanges the authorization code for tokens and displays the result.
 

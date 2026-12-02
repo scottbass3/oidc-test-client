@@ -21,7 +21,9 @@ document.addEventListener('DOMContentLoaded', () => {
   loadConfig();
 
   document.getElementById('flow-callback-url').textContent = callbackURL();
-  document.getElementById('cfg-redirect-uri').placeholder = callbackURL();
+  for (const id of ['cfg-redirect-uri', 'auth-redirect-uri', 'tok-redirect-uri']) {
+    document.getElementById(id).placeholder = callbackURL();
+  }
 
   const params = new URLSearchParams(window.location.search);
   const flowId = params.get('flow');
@@ -547,7 +549,8 @@ function renderFlowPreview() {
     ['authorization_url', c.authorization_url],
     ['token_url', c.token_url],
     ['client_id', c.client_id],
-    ['redirect_uri', c.redirect_uri],
+    // Not locked, the server falls back to the callback of this instance.
+    ['redirect_uri', c.redirect_uri || (c.locked ? '' : callbackURL() + ' (default)')],
     ['scopes', (c.scopes || []).join(' ')],
     ['pkce', c.pkce_enabled ? `enabled (${c.pkce_method})` : 'disabled'],
   ];
