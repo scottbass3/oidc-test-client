@@ -4,8 +4,10 @@ import (
 	"io/fs"
 	"mime"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -84,6 +86,11 @@ type Server struct {
 	locked     bool
 	sessionTTL time.Duration
 
+	// trustedProxies are the reverse proxies whose X-Forwarded- headers name
+	// the address the browser reached the client at.
+	trustedProxies []netip.Prefix
+	warnedCallback atomic.Bool
+
 	// shared is the one session of everyone when not locked.
 	shared *session
 
@@ -99,6 +106,9 @@ type Options struct {
 	// SessionTTL is how long a locked mode session outlives its last request,
 	// DefaultSessionTTL when zero.
 	SessionTTL time.Duration
+	// TrustedProxies are the reverse proxies whose X-Forwarded-Proto, -Host
+	// and -Prefix headers are taken, as ParseTrustedProxies returns them.
+	TrustedProxies []netip.Prefix
 }
 
 func New(opts Options) *Server {
@@ -107,13 +117,14 @@ func New(opts Options) *Server {
 		ttl = DefaultSessionTTL
 	}
 	s := &Server{
-		mux:        http.NewServeMux(),
-		config:     NewConfigStore(opts.ConfigFile, opts.Locked),
-		staticFS:   opts.StaticFS,
-		locked:     opts.Locked,
-		sessionTTL: ttl,
-		shared:     newSession(),
-		sessions:   make(map[string]*session),
+		mux:            http.NewServeMux(),
+		config:         NewConfigStore(opts.ConfigFile, opts.Locked),
+		staticFS:       opts.StaticFS,
+		locked:         opts.Locked,
+		sessionTTL:     ttl,
+		trustedProxies: opts.TrustedProxies,
+		shared:         newSession(),
+		sessions:       make(map[string]*session),
 	}
 	s.registerRoutes()
 	return s
@@ -138,7 +149,7 @@ func (s *Server) Start(addr string) error {
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if s.locked {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", "default-src 'self'; base-uri 'self'; frame-ancestors 'none'")
 		// same-origin, not no-referrer, which would have the page's own form
 		// POST, the logout, sent with "Origin: null" and so taken for
 		// cross-origin where Sec-Fetch-Site is missing. The provider gets no
@@ -149,7 +160,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.Set("Cache-Control", "no-store")
 		}
 		if api && r.Method == http.MethodPost {
-			if !sameOrigin(r) {
+			if !s.sameOrigin(r) {
 				writeJSON(w, http.StatusForbidden, map[string]string{"error": "cross-origin request refused"})
 				return
 			}
@@ -204,7 +215,7 @@ func (s *Server) openSession(w http.ResponseWriter, r *http.Request) (*session, 
 	s.sessions[id] = sess
 	s.sessionsMu.Unlock()
 	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookie,
+		Name:     cookieName(s.publicURL(r).prefix),
 		Value:    id,
 		Path:     "/",
 		HttpOnly: true,
@@ -216,7 +227,7 @@ func (s *Server) openSession(w http.ResponseWriter, r *http.Request) (*session, 
 
 // cookieSession returns the live session the cookie of r names, nil without.
 func (s *Server) cookieSession(r *http.Request) *session {
-	c, err := r.Cookie(sessionCookie)
+	c, err := r.Cookie(cookieName(s.publicURL(r).prefix))
 	if err != nil {
 		return nil
 	}

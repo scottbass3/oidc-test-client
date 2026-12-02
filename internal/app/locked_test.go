@@ -86,16 +86,25 @@ func newLockedServer(t *testing.T, p *provider) *Server {
 }
 
 // browser sends requests to a server and keeps its session cookie, as a
-// browser would.
+// browser would. With remote, its requests come from that address, a proxy,
+// with header.
 type browser struct {
 	t      *testing.T
 	s      *Server
 	cookie *http.Cookie
+	remote string
+	header http.Header
 }
 
 func (b *browser) do(method, target, body string) *httptest.ResponseRecorder {
 	b.t.Helper()
 	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	if b.remote != "" {
+		req.RemoteAddr = b.remote
+	}
+	for k, v := range b.header {
+		req.Header[k] = v
+	}
 	if strings.HasPrefix(body, "{") {
 		req.Header.Set("Content-Type", "application/json")
 	} else if body != "" {
@@ -107,7 +116,7 @@ func (b *browser) do(method, target, body string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
 	b.s.ServeHTTP(rec, req)
 	for _, c := range rec.Result().Cookies() {
-		if c.Name == sessionCookie {
+		if strings.HasPrefix(c.Name, sessionCookie) {
 			b.cookie = c
 		}
 	}
@@ -150,7 +159,7 @@ func (b *browser) flow(code string) string {
 	if rec.Code != http.StatusFound {
 		b.t.Fatalf("/auth/callback: status %d: %s", rec.Code, rec.Body)
 	}
-	return strings.TrimPrefix(rec.Header().Get("Location"), "/?flow=")
+	return strings.TrimPrefix(rec.Header().Get("Location"), "../?flow=")
 }
 
 func (b *browser) history() []HistoryEntry {
@@ -423,12 +432,13 @@ func TestSecurityHeaders(t *testing.T) {
 		for _, path := range []string{"/", "/api/config", "/api/history", "/auth/start", "/auth/callback?state=x"} {
 			rec := (&browser{t: t, s: s}).do(http.MethodGet, path, "")
 			h := rec.Header()
+			// The page, whose <base> depends on the request, is never cached.
 			wantCSP, wantRef, wantCache := "", "", ""
+			if locked || path == "/" {
+				wantCache = "no-store"
+			}
 			if locked {
-				wantCSP, wantRef = "default-src 'self'; frame-ancestors 'none'", "same-origin"
-				if path != "/" {
-					wantCache = "no-store"
-				}
+				wantCSP, wantRef = "default-src 'self'; base-uri 'self'; frame-ancestors 'none'", "same-origin"
 			}
 			if h.Get("Content-Security-Policy") != wantCSP || h.Get("Referrer-Policy") != wantRef || h.Get("Cache-Control") != wantCache {
 				t.Errorf("locked %v, %s: CSP %q, Referrer-Policy %q, Cache-Control %q, want %q, %q, %q", locked, path,
