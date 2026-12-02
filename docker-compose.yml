@@ -21,7 +21,9 @@ services:
       #
       # The reverse proxies whose X-Forwarded-Proto, -Host and -Prefix headers
       # name the public address of the client, as under a path of a host.
-      # TRUSTED_PROXIES: "172.16.0.0/12"
+      # Any address listed may set them: list the proxy, or a network that
+      # only holds it and the client, not a whole private range.
+      # TRUSTED_PROXIES: "172.30.0.2"
       #
       # Path to a startup script run before the app starts.
       # The script is sourced (not executed), so env vars it sets propagate.

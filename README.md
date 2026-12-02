@@ -78,7 +78,7 @@ The proxy in front of the client, which a shared instance needs anyway for HTTPS
 - **set** `X-Forwarded-Proto`, `X-Forwarded-Host` and, to serve the client under a path of a host, `X-Forwarded-Prefix`, replacing whatever the browser sent in them: the client takes them as they come from a trusted address;
 - **strip** the prefix from the path it forwards: `https://example.com/auth/client/api/config` reaches the client as `/api/config`.
 
-The client then needs no other setting for its address. Its page and its redirects are relative, its `<base>` names the prefix, so it also works at the address without the last `/`, and each prefix of a host has a session cookie of its own. The `X-Forwarded-Host` is the host a request's `Origin` is checked against. Headers from any other address are ignored, and a prefix that is not a plain path (`/` and the unreserved characters) is left out.
+The client then needs no other setting for its address. Its page is relative, its `<base>` and its redirects name the prefix, so it also works at the address without the last `/`, and each prefix of a host has a session cookie of its own. The `X-Forwarded-Host` is the host a request's `Origin` is checked against. Headers from any other address are ignored, and a prefix that is not a plain path (`/` and the unreserved characters) is left out.
 
 nginx:
 
@@ -92,9 +92,12 @@ location /auth/client/ {
 }
 ```
 
+When TLS ends before nginx, at a load balancer, `$scheme` is `http`: pass on the balancer's `$http_x_forwarded_proto` instead.
+
 Caddy:
 
 ```caddy
+redir /auth/client /auth/client/
 handle_path /auth/client/* {
     reverse_proxy oidc-test-client:8080 {
         header_up X-Forwarded-Prefix /auth/client

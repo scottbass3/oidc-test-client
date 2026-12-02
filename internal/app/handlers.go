@@ -636,7 +636,7 @@ func (s *Server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if r.Method == http.MethodPost {
 		if err := r.ParseForm(); err != nil {
-			renderCallbackError(w, "invalid callback form: "+err.Error())
+			renderCallbackError(w, s.home(r), "invalid callback form: "+err.Error())
 			return
 		}
 		q = r.PostForm
@@ -644,7 +644,7 @@ func (s *Server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 
 	if errStr := q.Get("error"); errStr != "" {
 		desc := q.Get("error_description")
-		renderCallbackError(w, fmt.Sprintf("%s: %s", errStr, desc))
+		renderCallbackError(w, s.home(r), fmt.Sprintf("%s: %s", errStr, desc))
 		return
 	}
 
@@ -656,7 +656,7 @@ func (s *Server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 	sess := s.session(r)
 	flowState, ok := sess.takeState(state)
 	if !ok {
-		renderCallbackError(w, "invalid or expired state parameter")
+		renderCallbackError(w, s.home(r), "invalid or expired state parameter")
 		return
 	}
 
@@ -672,10 +672,9 @@ func (s *Server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 
 	result := exchangeCode(cfg.TokenURL, cfg.ClientID, cfg.ClientSecret, code, cfg.RedirectURI, flowState.CodeVerifier, extra)
 	id := sess.addHistory(result, callbackParams)
-	// Relative to auth/callback, so that it stays under the prefix of a proxy
-	// that strips it: http.Redirect would make it absolute from the path the
-	// client got.
-	w.Header().Set("Location", "../?flow="+url.QueryEscape(id))
+	// Written as home gives it, as http.Redirect would make a relative URL
+	// absolute from the path the client got, without the prefix of a proxy.
+	w.Header().Set("Location", s.home(r)+"?flow="+url.QueryEscape(id))
 	w.WriteHeader(http.StatusFound)
 }
 
@@ -700,12 +699,12 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	cfg := s.configFor(sess)
 
 	if cfg.EndSessionURL == "" {
-		renderCallbackError(w, "end_session_url not configured")
+		renderCallbackError(w, s.home(r), "end_session_url not configured")
 		return
 	}
 	endSession, err := url.Parse(cfg.EndSessionURL)
 	if err != nil {
-		renderCallbackError(w, "invalid end_session_url: "+err.Error())
+		renderCallbackError(w, s.home(r), "invalid end_session_url: "+err.Error())
 		return
 	}
 	var state string
@@ -717,7 +716,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	}
 	idToken, err := sess.markLogout(r.FormValue("flow"), state, time.Now())
 	if err != nil {
-		renderCallbackError(w, err.Error())
+		renderCallbackError(w, s.home(r), err.Error())
 		return
 	}
 
@@ -857,22 +856,33 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, out)
 }
 
-// renderCallbackError renders an error of a route under auth/, whose links are
-// relative to it, to stay under the prefix of a proxy.
-func renderCallbackError(w http.ResponseWriter, msg string) {
+// renderCallbackError renders an error of a route under auth/, linking to the
+// page at home, as home returns it.
+func renderCallbackError(w http.ResponseWriter, home, msg string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(400)
+	home = html.EscapeString(home)
 	fmt.Fprintf(w, `<!DOCTYPE html>
 <html>
 <head><title>Auth Error</title>
-<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="%sstyle.css">
 </head>
 <body class="error-page">
 <h2>Authentication Error</h2>
 <div class="error-box">%s</div>
-<p><a href="../">← Back to OIDC Test Client</a></p>
+<p><a href="%s">← Back to OIDC Test Client</a></p>
 </body>
-</html>`, html.EscapeString(msg))
+</html>`, home, html.EscapeString(msg), home)
+}
+
+// home is the address of the page from a route under auth/: the prefix a
+// trusted proxy names, which holds wherever it publishes the route, or else
+// the page relative to the route.
+func (s *Server) home(r *http.Request) string {
+	if s.fromTrustedProxy(r) {
+		return s.publicURL(r).prefix
+	}
+	return "../"
 }
 
 

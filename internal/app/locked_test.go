@@ -159,7 +159,11 @@ func (b *browser) flow(code string) string {
 	if rec.Code != http.StatusFound {
 		b.t.Fatalf("/auth/callback: status %d: %s", rec.Code, rec.Body)
 	}
-	return strings.TrimPrefix(rec.Header().Get("Location"), "../?flow=")
+	loc, err := url.Parse(rec.Header().Get("Location"))
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	return loc.Query().Get("flow")
 }
 
 func (b *browser) history() []HistoryEntry {

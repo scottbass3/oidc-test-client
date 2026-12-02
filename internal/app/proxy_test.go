@@ -113,10 +113,17 @@ func TestLockedBehindProxy(t *testing.T) {
 
 	alice := &browser{t: t, s: s, remote: proxyAddr, header: behindProxy()}
 	id := alice.flow("alice")
+	rec := alice.do(http.MethodGet, "/auth/callback?code=c&state="+alice.start(), "")
+	if loc := rec.Header().Get("Location"); !strings.HasPrefix(loc, "/auth/client/?flow=") {
+		t.Errorf("callback to %q, want the page under the prefix", loc)
+	}
+	if body := alice.do(http.MethodGet, "/auth/callback?state=unknown", "").Body.String(); !strings.Contains(body, `href="/auth/client/style.css"`) {
+		t.Errorf("error page: want links under the prefix: %s", body)
+	}
 	if c := alice.cookie; c == nil || c.Name != cookieName("/auth/client/") || c.Name == sessionCookie || c.Path != "/" || !c.Secure {
 		t.Fatalf("cookie %+v, want a Secure __Host- cookie of the prefix, at /", c)
 	}
-	if h := alice.history(); len(h) != 1 || h[0].ID != id {
+	if h := alice.history(); len(h) != 2 || h[1].ID != id {
 		t.Errorf("history %+v, want the flow %s", h, id)
 	}
 
