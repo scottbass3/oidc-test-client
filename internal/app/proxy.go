@@ -109,6 +109,17 @@ func lastValue(h http.Header, name string) string {
 	return strings.TrimSpace(last[strings.LastIndex(last, ",")+1:])
 }
 
+// redirectURI is the redirect URI of a flow r starts: the configured one or,
+// not locked, the callback at the address the browser reached the client at.
+// Locked, the configuration comes from the environment only, and without a
+// trusted proxy that address is the Host header the browser sent.
+func (s *Server) redirectURI(r *http.Request, cfg Config) string {
+	if cfg.RedirectURI != "" || s.locked {
+		return cfg.RedirectURI
+	}
+	return s.publicURL(r).callback()
+}
+
 // cookieName names the session cookie of the client served under prefix. Its
 // path is "/", as the __Host- prefix requires, so the clients under the
 // prefixes of one host each need a name of their own.

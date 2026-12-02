@@ -283,7 +283,11 @@ func (s *Server) handleAuthorizeURL(w http.ResponseWriter, r *http.Request) {
 
 	authURL := coalesce(req.AuthorizationURL, cfg.AuthorizationURL)
 	clientID := coalesce(req.ClientID, cfg.ClientID)
-	redirectURI := coalesce(req.RedirectURI, cfg.RedirectURI)
+	redirectURI := coalesce(req.RedirectURI, s.redirectURI(r, cfg))
+	if redirectURI == "" {
+		writeJSON(w, 400, map[string]string{"error": "redirect_uri not configured"})
+		return
+	}
 	responseType := coalesce(req.ResponseType, cfg.ResponseType, "code")
 	responseMode := coalesce(req.ResponseMode, cfg.ResponseMode)
 	extras := s.authorizeExtras(mergeParams(cfg.ExtraAuthorizeParams, req.ExtraParams))
@@ -328,6 +332,7 @@ func (s *Server) handleAuthorizeURL(w http.ResponseWriter, r *http.Request) {
 		State:        state,
 		Nonce:        nonce,
 		CodeVerifier: req.CodeVerifier,
+		RedirectURI:  redirectURI,
 		CreatedAt:    time.Now(),
 	})
 
@@ -421,7 +426,11 @@ func (s *Server) handleTokenExchange(w http.ResponseWriter, r *http.Request) {
 	tokenURL := coalesce(req.TokenURL, cfg.TokenURL)
 	clientID := coalesce(req.ClientID, cfg.ClientID)
 	clientSecret := coalesce(req.ClientSecret, cfg.ClientSecret)
-	redirectURI := coalesce(req.RedirectURI, cfg.RedirectURI)
+	redirectURI := coalesce(req.RedirectURI, s.redirectURI(r, cfg))
+	if redirectURI == "" {
+		writeJSON(w, 400, map[string]string{"error": "redirect_uri not configured"})
+		return
+	}
 
 	extra := s.tokenExtras(mergeParams(cfg.ExtraTokenParams, req.ExtraParams))
 
@@ -565,7 +574,8 @@ func (s *Server) handleAuthStart(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "client_id not configured", 400)
 		return
 	}
-	if cfg.RedirectURI == "" {
+	redirectURI := s.redirectURI(r, cfg)
+	if redirectURI == "" {
 		http.Error(w, "redirect_uri not configured", 400)
 		return
 	}
@@ -586,15 +596,16 @@ func (s *Server) handleAuthStart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	flowState := &FlowState{
-		State:     state,
-		Nonce:     nonce,
-		CreatedAt: time.Now(),
+		State:       state,
+		Nonce:       nonce,
+		RedirectURI: redirectURI,
+		CreatedAt:   time.Now(),
 	}
 
 	params := url.Values{}
 	params.Set("response_type", coalesce(cfg.ResponseType, "code"))
 	params.Set("client_id", cfg.ClientID)
-	params.Set("redirect_uri", cfg.RedirectURI)
+	params.Set("redirect_uri", redirectURI)
 	params.Set("scope", strings.Join(cfg.Scopes, " "))
 	params.Set("state", state)
 	params.Set("nonce", nonce)
@@ -670,7 +681,8 @@ func (s *Server) handleAuthCallback(w http.ResponseWriter, r *http.Request) {
 	cfg := s.configFor(sess)
 	extra := s.tokenExtras(cfg.ExtraTokenParams)
 
-	result := exchangeCode(cfg.TokenURL, cfg.ClientID, cfg.ClientSecret, code, cfg.RedirectURI, flowState.CodeVerifier, extra)
+	redirectURI := coalesce(flowState.RedirectURI, cfg.RedirectURI)
+	result := exchangeCode(cfg.TokenURL, cfg.ClientID, cfg.ClientSecret, code, redirectURI, flowState.CodeVerifier, extra)
 	id := sess.addHistory(result, callbackParams)
 	// Written as home gives it, as http.Redirect would make a relative URL
 	// absolute from the path the client got, without the prefix of a proxy.

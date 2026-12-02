@@ -40,7 +40,10 @@ type FlowState struct {
 	Nonce         string
 	CodeVerifier  string
 	CodeChallenge string
-	CreatedAt     time.Time
+	// RedirectURI is the one the flow was started with, which the exchange of
+	// its code has to send again.
+	RedirectURI string
+	CreatedAt   time.Time
 }
 
 type HistoryEntry struct {
